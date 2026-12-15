@@ -1,0 +1,8 @@
+/var/log/minio-sync/scheduler.log {
+    daily
+    rotate 14
+    compress
+    missingok
+    notifempty
+    copytruncate
+}

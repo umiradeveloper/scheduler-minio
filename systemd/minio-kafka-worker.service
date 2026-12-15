@@ -1,0 +1,25 @@
+[Unit]
+Description=Linux to MinIO Kafka Document Upload Worker (Node.js)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=miniosync
+Group=miniosync
+WorkingDirectory=/opt/minio-sync
+EnvironmentFile=/opt/minio-sync/.env
+ExecStart=/usr/bin/node /opt/minio-sync/src/worker.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=180
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadOnlyPaths=/data/documents
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

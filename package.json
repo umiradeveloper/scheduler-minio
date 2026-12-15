@@ -1,0 +1,17 @@
+{
+  "name": "minio-kafka-document-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Linux scheduled document sync to MinIO through Kafka",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "scheduler": "node src/scheduler.js",
+    "worker": "node src/worker.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "kafkajs": "^2.2.4",
+    "minio": "^8.0.5"
+  }
+}
