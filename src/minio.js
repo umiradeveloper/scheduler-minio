@@ -59,6 +59,13 @@ export async function uploadFile(
     filePath
   );
 
+  // Pastikan objek benar-benar bisa dibaca.
+  const verified = await objectExists(client, objectName);
+
+  if (!verified) {
+    throw new Error(`Upload verification failed: ${objectName}`);
+  }
+
   return {
     uploaded: true,
     objectName,
