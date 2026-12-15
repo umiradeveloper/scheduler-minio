@@ -108,13 +108,36 @@ async function main() {
   logger.info(`Worker listening: ${config.kafkaTopic}`);
 
   await consumer.run({
-    autoCommit: true,
-    partitionsConsumedConcurrently: 1,
+  autoCommit: false,
 
-    eachMessage: async ({ message }) => {
-      await processMessage(message);
-    },
-  });
+  eachMessage: async ({ topic, partition, message }) => {
+    logger.info(
+      `[RECEIVED] Topic: ${topic}, Partition: ${partition}, Offset: ${message.offset}`
+    );
+
+    try {
+      const data = JSON.parse(message.value.toString());
+
+      logger.info(`[PROCESS] File: ${data.fileName}`);
+      logger.info(`[PROCESS] Object: ${data.objectName}`);
+
+      // Panggil fungsi upload MinIO di sini.
+      await processUpload(data);
+
+      logger.info(`[SUCCESS] Upload berhasil: ${data.fileName}`);
+
+      await consumer.commitOffsets([{
+        topic,
+        partition,
+        offset: (BigInt(message.offset) + 1n).toString(),
+      }]);
+
+    } catch (error) {
+      logger.error(`[UPLOAD ERROR] ${error.stack || error.message}`);
+      throw error;
+    }
+  },
+});
 }
 
 main().catch(error => {
