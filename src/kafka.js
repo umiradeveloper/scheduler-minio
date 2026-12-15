@@ -1,23 +1,31 @@
-import { Kafka, logLevel } from 'kafkajs';
+
+import { Kafka } from 'kafkajs';
 import { config } from './config.js';
 
-export function createKafka() {
-  const kafkaConfig = {
-    clientId: config.kafkaClientId,
-    brokers: config.kafkaBrokers,
-    logLevel: logLevel.NOTHING,
-    retry: { initialRetryTime: 300, retries: 8 },
-    connectionTimeout: 10000,
-    requestTimeout: 60000,
-    ssl: config.kafkaSsl || undefined,
-  };
+const kafkaOptions = {
+  clientId: config.kafkaClientId,
+  brokers: config.kafkaBrokers,
+};
 
-  if (config.kafkaSaslMechanism) {
-    kafkaConfig.sasl = {
-      mechanism: config.kafkaSaslMechanism,
-      username: config.kafkaSaslUsername,
-      password: config.kafkaSaslPassword,
-    };
-  }
-  return new Kafka(kafkaConfig);
+if (config.kafkaSaslEnabled) {
+  kafkaOptions.sasl = {
+    mechanism: config.kafkaSaslMechanism,
+    username: config.kafkaSaslUsername,
+    password: config.kafkaSaslPassword,
+  };
+}
+
+export const kafka = new Kafka(kafkaOptions);
+
+export function createProducer() {
+  return kafka.producer({
+    allowAutoTopicCreation: false,
+  });
+}
+
+export function createConsumer() {
+  return kafka.consumer({
+    groupId: config.kafkaGroupId,
+    allowAutoTopicCreation: false,
+  });
 }

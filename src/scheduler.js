@@ -1,87 +1,93 @@
+
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { config, validateConfig } from './config.js';
-import { createKafka } from './kafka.js';
-import { log } from './logger.js';
 
-async function* walk(directory) {
-  const entries = await fs.readdir(directory, { withFileTypes: true });
+import { config } from './config.js';
+import { createProducer } from './kafka.js';
+import { logger } from './logger.js';
+
+async function getFiles() {
+  const entries = await fs.readdir(
+    config.sourceDir,
+    { withFileTypes: true }
+  );
+
+  const files = [];
+
   for (const entry of entries) {
-    const fullPath = path.join(directory, entry.name);
-    // Do not follow symlinks: avoids loops and escaping the configured source tree.
-    if (entry.isSymbolicLink()) continue;
-    if (entry.isDirectory()) yield* walk(fullPath);
-    else if (entry.isFile()) yield fullPath;
+    if (!entry.isFile()) continue;
+
+    const filePath = path.join(
+      config.sourceDir,
+      entry.name
+    );
+
+    const stat = await fs.stat(filePath);
+
+    files.push({
+      filePath,
+      fileName: entry.name,
+      size: stat.size,
+      modifiedAt: stat.mtimeMs,
+    });
   }
+
+  return files;
 }
 
 async function main() {
-  validateConfig({ requireSource: true });
-  const source = config.sourceDirectory;
-  const sourceStat = await fs.stat(source);
-  if (!sourceStat.isDirectory()) throw new Error(`Not a directory: ${source}`);
-
-  const kafka = createKafka();
-  const producer = kafka.producer({
-    allowAutoTopicCreation: false,
-    idempotent: true,
-    maxInFlightRequests: 5,
-  });
-
-  let scanned = 0;
-  let queued = 0;
-  let tooNew = 0;
+  const producer = createProducer();
 
   try {
     await producer.connect();
 
-    for await (const filePath of walk(source)) {
-      try {
-        const stat = await fs.stat(filePath);
-        scanned += 1;
+    const files = await getFiles();
 
-        // Do not enqueue files that are likely still being copied/written.
-        if ((Date.now() - stat.mtimeMs) / 1000 < config.minScanAgeSeconds) {
-          tooNew += 1;
-          continue;
-        }
+    logger.info(`Found ${files.length} files`);
 
-        const objectName = path.relative(source, filePath).split(path.sep).join('/');
-        const event = {
-          eventId: randomUUID(),
-          filePath,
-          objectName,
-          fileSize: stat.size,
-          mtimeMs: Math.trunc(stat.mtimeMs),
-          queuedAt: new Date().toISOString(),
+    for (
+      let i = 0;
+      i < files.length;
+      i += config.schedulerBatchSize
+    ) {
+      const batch = files.slice(
+        i,
+        i + config.schedulerBatchSize
+      );
+
+      const messages = batch.map(file => {
+        const objectName =
+          `${config.minioBaseFolder}/${file.fileName}`;
+
+        return {
+          key: objectName,
+          value: JSON.stringify({
+            filePath: file.filePath,
+            fileName: file.fileName,
+            objectName,
+            size: file.size,
+            modifiedAt: file.modifiedAt,
+          }),
         };
+      });
 
+      if (messages.length) {
         await producer.send({
           topic: config.kafkaTopic,
-          acks: -1,
-          messages: [{
-            key: objectName,
-            value: JSON.stringify(event),
-            headers: { eventId: event.eventId },
-          }],
+          messages,
         });
-        queued += 1;
-      } catch (error) {
-        log.error('scan_file_failed', { filePath, error: error.message });
+
+        logger.info(
+          `Sent ${messages.length} messages to Kafka`
+        );
       }
     }
-
-    log.info('scan_completed', {
-      source, scanned, queued, skippedTooNew: tooNew, topic: config.kafkaTopic,
-    });
   } finally {
-    await producer.disconnect().catch(() => {});
-    await kafka.disconnect().catch(() => {});
+    await producer.disconnect();
   }
 }
 
 main().catch(error => {
-  log.error('scheduler_failed', { error: error.stack ?? error.message });
+  logger.error('Scheduler failed:', error);
   process.exitCode = 1;
 });
